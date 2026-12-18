@@ -16,11 +16,11 @@ make sim PROJECT=mini-mcu TOP_LEVEL=top_mini_mcu OUT_DIR=sim_hello SW_DIR=tests/
 
 ## Design
 
-`top_mini_mcu` is made of five subsystems around an AXI4 crossbar:
+`top_mini_mcu` is made of five subsystems around an AXI4 crossbar, and a latency model of the memory hierarchy between the CPU subsystem and the crossbar:
 
 | Subsystem              | Content                                                                                        |
 | ---------------------- | ---------------------------------------------------------------------------------------------- |
-| `cpu_subsystem`        | The core, `top_esa_core`, and its instruction and data caches                                  |
+| `cpu_subsystem`        | The core, `top_esa_core`, and its instruction and data caches (L1)                             |
 | `bus_subsystem`        | The AXI4 crossbar, with the core and the debug module as masters                               |
 | `memory_subsystem`     | The boot ROM and the RAM, with an adapter that resolves the atomic accesses of the A extension |
 | `peripheral_subsystem` | The timer and software interrupts (CLINT), the interrupt controller (PLIC) and the UART        |
@@ -38,6 +38,29 @@ After reset the core starts in the boot ROM, which either jumps to the program i
 | PLIC     | `0x0C00_0000` | 64 MiB  |
 | UART     | `0x1000_0000` | 4 KiB   |
 | RAM      | `0x8000_0000` | 16 MiB  |
+
+### Memory hierarchy
+
+The core sees the RAM through a memory hierarchy of four levels. The L1 caches are real: they are the instruction and data caches of the CPU subsystem. The levels behind them are a latency model, [rtl/mem_latency_model.sv](rtl/mem_latency_model.sv), on the bus between the CPU subsystem and the crossbar: the data always comes from the RAM, and the model decides after how many clock cycles the core gets it.
+
+| Level            | Size                     | Latency of the level | An access answered there waits, `cache` |
+| ---------------- | ------------------------ | -------------------: | --------------------------------------: |
+| L1 instructions  | 16 kB, 16-byte lines     | 1 cycle              |                                |
+| L1 data          | 8 kB, 16-byte lines      | 1 cycle              |                                |
+| L2               | 512 kB                   | 10 cycles            | 10                             |
+| L3               | 1 MB                     | 35 cycles            | 45                             |
+| DRAM             | the RAM, 16 MiB          | 100 cycles           | 145                            |
+
+The sizes and latencies of L2, L3 and the DRAM are constants of [rtl/top_mini_mcu_pkg.sv](rtl/top_mini_mcu_pkg.sv); the size and the line width of the L1 caches are in the configuration of the core. When L2 and L3 are caches they are searched in order, so an access pays every level it was looked for in: an L3 hit waits 10 + 35 = 45 cycles and the DRAM 145 (`MEM_LATENCY_CUMULATIVE`). A run selects one model with the plusarg `MEM_MODEL` (`SIM_ARGS="+MEM_MODEL=flat"` with `make sim`):
+
+| `MEM_MODEL`       | L2 and L3                                                                                                              |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `cache` (default) | Caches shared by instructions and data: an access pays the levels it searched, up to the first that has its line |
+| `spm`             | Scratchpads that always have what is asked: data takes the latency of L2, instructions that of L3        |
+| `warm`            | As `cache`, but the first access to a line takes the latency of L2: without the cost of the empty caches at the start  |
+| `flat`            | None: the RAM answers in one cycle, as before the model                                                                |
+
+At the end of a run the testbench prints the model and how many accesses each level answered.
 
 ## Top-level modules
 

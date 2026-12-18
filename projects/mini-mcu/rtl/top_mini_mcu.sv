@@ -15,6 +15,11 @@
 //   debug module can reset everything but itself. The memory map is in
 //   top_mini_mcu_pkg; the memory regions in the configuration of the core must
 //   match it, which is checked at elaboration.
+//
+//   Between the CPU subsystem and the crossbar, mem_latency_model delays the
+//   answers of the RAM by the latency of the memory hierarchy behind the L1
+//   caches of the core. mem_model selects its model: the testbench sets it
+//   before the reset ends.
 // -----------------------------------------------------------------------------
 
 `timescale 1 ns/1 ps
@@ -62,6 +67,10 @@ module top_mini_mcu
     logic                            time_irq;
     logic [        CVA6Cfg.VLEN-1:0] boot_addr;
 
+    mem_model_e                      mem_model = MEM_MODEL_CACHE;
+
+    axi_mst_req_t                    cpu_req;
+    axi_mst_resp_t                   cpu_resp;
     axi_mst_req_t  [NUM_MASTERS-1:0] mst_req;
     axi_mst_resp_t [NUM_MASTERS-1:0] mst_resp;
     axi_slv_req_t  [ NUM_SLAVES-1:0] slv_req;
@@ -92,8 +101,18 @@ module top_mini_mcu
         .ipi_i      (ipi),
         .time_irq_i (time_irq),
         .debug_req_i(debug_req),
-        .axi_req_o  (mst_req[MASTER_CPU]),
-        .axi_resp_i (mst_resp[MASTER_CPU])
+        .axi_req_o  (cpu_req),
+        .axi_resp_i (cpu_resp)
+    );
+
+    mem_latency_model mem_latency_model_i (
+        .clk_i     (clk_i),
+        .rst_ni    (sys_rst_n),
+        .model_i   (mem_model),
+        .slv_req_i (cpu_req),
+        .slv_resp_o(cpu_resp),
+        .mst_req_o (mst_req[MASTER_CPU]),
+        .mst_resp_i(mst_resp[MASTER_CPU])
     );
 
     bus_subsystem bus_subsystem_i (

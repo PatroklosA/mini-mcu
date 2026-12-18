@@ -14,7 +14,13 @@
 //   per bit. The run ends when the program writes tohost, the last 16 bytes of
 //   the RAM: bit 0 is set and the bits above are the exit code, 0 for a pass.
 //   It ends with a fatal error on any other exit code, or when the program has
-//   not ended after MAX_CYCLES clock cycles. The real-time clock of the CLINT
+//   not ended after MAX_CYCLES clock cycles. The plusarg MEM_MODEL selects the
+//   model of the memory hierarchy behind the L1 caches (mem_latency_model):
+//   cache (the default), warm, spm or flat. Before the verdict, the testbench
+//   prints the model and how many accesses each level of the hierarchy
+//   answered: the instruction reads, the data reads and the data writes that
+//   the L1 caches sent to the RAM, and how many of them were the first to
+//   their line. The real-time clock of the CLINT
 //   ticks every 16 clock cycles. The JTAG port of the system is the port of the
 //   testbench: the C++ top (tb_top_mini_mcu.cpp) drives it, from a debugger or
 //   idle. Dumps activity.vcd, limited to the pipeline, when compiled with VCD.
@@ -76,6 +82,7 @@ module tb_top_mini_mcu
 
     string sw_build_dir;
     string sw;
+    string mem_model;
     int    fd;
     int    c;
     int    cycles;
@@ -113,6 +120,36 @@ module tb_top_mini_mcu
         return image;
     endfunction
 
+    // One line per kind of access, in the order of stat_q of mem_latency_model.
+    function automatic void print_mem_stats();
+        string kinds [3] = '{"instruction reads", "data reads", "data writes"};
+        case (mem_model)
+            "flat":  $display("\ntop_mini_mcu: memory model flat (no latency added)");
+            "cache": $display("\ntop_mini_mcu: memory model cache (L2 %0d, L3 %0d, DRAM %0d cycles)",
+                              L2_LATENCY,
+                              MEM_LATENCY_CUMULATIVE ? L2_LATENCY + L3_LATENCY : L3_LATENCY,
+                              MEM_LATENCY_CUMULATIVE ? L2_LATENCY + L3_LATENCY + DRAM_LATENCY : DRAM_LATENCY);
+            "warm":  $display("\ntop_mini_mcu: memory model warm (L2 %0d, L3 %0d, DRAM %0d cycles, first use of a line in L2)",
+                              L2_LATENCY,
+                              MEM_LATENCY_CUMULATIVE ? L2_LATENCY + L3_LATENCY : L3_LATENCY,
+                              MEM_LATENCY_CUMULATIVE ? L2_LATENCY + L3_LATENCY + DRAM_LATENCY : DRAM_LATENCY);
+            default: $display("\ntop_mini_mcu: memory model spm (data in L2 %0d, instructions in L3 %0d cycles)",
+                              L2_LATENCY, L3_LATENCY);
+        endcase
+        for (int k = 0; k < 3; k++) begin
+            if (mem_model == "flat") begin
+                $display("top_mini_mcu: %-17s RAM %0d", kinds[k], dut.mem_latency_model_i.stat_q[k][2]);
+            end else if (mem_model == "spm") begin
+                $display("top_mini_mcu: %-17s L2 %0d, L3 %0d", kinds[k],
+                         dut.mem_latency_model_i.stat_q[k][0], dut.mem_latency_model_i.stat_q[k][1]);
+            end else begin
+                $display("top_mini_mcu: %-17s L2 %0d, L3 %0d, DRAM %0d, first use of a line %0d", kinds[k],
+                         dut.mem_latency_model_i.stat_q[k][0], dut.mem_latency_model_i.stat_q[k][1],
+                         dut.mem_latency_model_i.stat_q[k][2], dut.mem_latency_model_i.first_q[k]);
+            end
+        end
+    endfunction
+
     initial begin
         forever begin
             @(negedge uart_tx);
@@ -133,6 +170,19 @@ module tb_top_mini_mcu
             $error("no program: set SW_DIR");
             $fatal;
         end
+        if (!$value$plusargs("MEM_MODEL=%s", mem_model)) begin
+            mem_model = "cache";
+        end
+        case (mem_model)
+            "flat":  dut.mem_model = MEM_MODEL_FLAT;
+            "cache": dut.mem_model = MEM_MODEL_CACHE;
+            "warm":  dut.mem_model = MEM_MODEL_WARM;
+            "spm":   dut.mem_model = MEM_MODEL_SPM;
+            default: begin
+                $error("unknown MEM_MODEL %s: flat, cache, warm or spm", mem_model);
+                $fatal;
+            end
+        endcase
         $display("\nStarting top_mini_mcu verification (program %s)...\n", sw);
 `ifdef VCD
         $dumpfile("activity.vcd");
@@ -178,6 +228,7 @@ module tb_top_mini_mcu
             $error("top_mini_mcu: program %s FAILED with exit code %0d", sw, exit_code);
             $fatal;
         end
+        print_mem_stats();
         $display("\ntop_mini_mcu: program %s PASSED in %0d cycles!\n", sw, cycles);
         $finish;
     end
