@@ -45,13 +45,13 @@ The core sees the RAM through a memory hierarchy of four levels. The L1 caches a
 
 | Level            | Size                     | Latency of the level | An access answered there waits, `cache` |
 | ---------------- | ------------------------ | -------------------: | --------------------------------------: |
-| L1 instructions  | 16 kB, 16-byte lines     | 1 cycle              |                                |
-| L1 data          | 8 kB, 16-byte lines      | 1 cycle              |                                |
+| L1 instructions  | 16 kB, 64-byte lines     | 1 cycle              |                                |
+| L1 data          | 16 kB, 64-byte lines     | 1 cycle              |                                |
 | L2               | 512 kB                   | 10 cycles            | 10                             |
 | L3               | 1 MB                     | 35 cycles            | 45                             |
 | DRAM             | the RAM, 16 MiB          | 100 cycles           | 145                            |
 
-The sizes and latencies of L2, L3 and the DRAM are constants of [rtl/top_mini_mcu_pkg.sv](rtl/top_mini_mcu_pkg.sv); the size and the line width of the L1 caches are in the configuration of the core. When L2 and L3 are caches they are searched in order, so an access pays every level it was looked for in: an L3 hit waits 10 + 35 = 45 cycles and the DRAM 145 (`MEM_LATENCY_CUMULATIVE`). A run selects one model with the plusarg `MEM_MODEL` (`SIM_ARGS="+MEM_MODEL=flat"` with `make sim`):
+The sizes and latencies of L2, L3 and the DRAM are constants of [rtl/top_mini_mcu_pkg.sv](rtl/top_mini_mcu_pkg.sv); the size and the line width of the L1 caches are in the configuration of the core, and the L1 line matches the 64-byte line of the levels behind it. When L2 and L3 are caches they are searched in order, so an access pays every level it was looked for in: an L3 hit waits 10 + 35 = 45 cycles and the DRAM 145 (`MEM_LATENCY_CUMULATIVE`). A run selects one model with the plusarg `MEM_MODEL` (`SIM_ARGS="+MEM_MODEL=flat"` with `make sim`):
 
 | `MEM_MODEL`       | L2 and L3                                                                                                              |
 | ----------------- | ---------------------------------------------------------------------------------------------------------------------- |
