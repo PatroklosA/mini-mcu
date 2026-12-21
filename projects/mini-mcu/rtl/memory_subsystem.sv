@@ -15,10 +15,7 @@
 //   share the one port of the memory: when both ask, they take turns, a word
 //   each. In front, an atomics adapter resolves the atomic bursts and the
 //   exclusive accesses that the data cache sends for the A extension into
-//   plain reads and writes. After it, the address of a write goes through a
-//   register: the adapter sends the data of a write only once its address has
-//   been taken, and the bridge takes the address only together with the first
-//   data.
+//   plain reads and writes; it lets one read and one write through at a time.
 // -----------------------------------------------------------------------------
 
 `timescale 1 ns/1 ps
@@ -68,15 +65,10 @@ module memory_subsystem
 
     axi_slv_req_t     [RAM_NUM_BANKS-1:0] ram_mem_req;
     axi_slv_resp_t    [RAM_NUM_BANKS-1:0] ram_mem_resp;
-    axi_slv_req_t     [RAM_NUM_BANKS-1:0] ram_reg_req;
-    axi_slv_resp_t    [RAM_NUM_BANKS-1:0] ram_reg_resp;
     axi_slv_req_t     [RAM_NUM_BANKS-1:0] ram_rd_axi_req;
     axi_slv_resp_t    [RAM_NUM_BANKS-1:0] ram_rd_axi_resp;
     axi_slv_req_t     [RAM_NUM_BANKS-1:0] ram_wr_axi_req;
     axi_slv_resp_t    [RAM_NUM_BANKS-1:0] ram_wr_axi_resp;
-    axi_slv_aw_chan_t [RAM_NUM_BANKS-1:0] ram_aw;
-    logic             [RAM_NUM_BANKS-1:0] ram_aw_valid;
-    logic             [RAM_NUM_BANKS-1:0] ram_aw_ready;
 
     AXI_BUS #(
         .AXI_ADDR_WIDTH(AXI_ADDR_WIDTH),
@@ -165,6 +157,7 @@ module memory_subsystem
             .AXI_DATA_WIDTH    (AXI_DATA_WIDTH),
             .AXI_ID_WIDTH      (AXI_ID_WIDTH_SLV),
             .AXI_USER_WIDTH    (AXI_USER_WIDTH),
+            .AXI_MAX_READ_TXNS (1),
             .AXI_MAX_WRITE_TXNS(1),
             .RISCV_WORD_WIDTH  (AXI_DATA_WIDTH)
         ) ram_atomics_i (
@@ -177,37 +170,14 @@ module memory_subsystem
         `AXI_ASSIGN_TO_REQ(ram_mem_req[i], ram_mem_axi)
         `AXI_ASSIGN_FROM_RESP(ram_mem_axi, ram_mem_resp[i])
 
-        always_comb begin
-            ram_reg_req[i]           = ram_mem_req[i];
-            ram_reg_req[i].aw        = ram_aw[i];
-            ram_reg_req[i].aw_valid  = ram_aw_valid[i];
-            ram_mem_resp[i]          = ram_reg_resp[i];
-            ram_mem_resp[i].aw_ready = ram_aw_ready[i];
-        end
-
-        fall_through_register #(
-            .T(axi_slv_aw_chan_t)
-        ) ram_aw_reg_i (
-            .clk_i     (clk_i),
-            .rst_ni    (rst_ni),
-            .clr_i     (1'b0),
-            .testmode_i(1'b0),
-            .valid_i   (ram_mem_req[i].aw_valid),
-            .ready_o   (ram_aw_ready[i]),
-            .data_i    (ram_mem_req[i].aw),
-            .valid_o   (ram_aw_valid[i]),
-            .ready_i   (ram_reg_resp[i].aw_ready),
-            .data_o    (ram_aw[i])
-        );
-
         axi_rw_split #(
             .axi_req_t (axi_slv_req_t),
             .axi_resp_t(axi_slv_resp_t)
         ) ram_rw_split_i (
             .clk_i           (clk_i),
             .rst_ni          (rst_ni),
-            .slv_req_i       (ram_reg_req[i]),
-            .slv_resp_o      (ram_reg_resp[i]),
+            .slv_req_i       (ram_mem_req[i]),
+            .slv_resp_o      (ram_mem_resp[i]),
             .mst_read_req_o  (ram_rd_axi_req[i]),
             .mst_read_resp_i (ram_rd_axi_resp[i]),
             .mst_write_req_o (ram_wr_axi_req[i]),

@@ -159,7 +159,7 @@ A program uses it through [dma.h](sw/drivers/dma.h): `dma_copy` starts a copy an
 What to know:
 
 - **The data cache.** The DMA reads and writes the RAM behind the data cache of the core. The driver executes a `fence` before a copy, so that what the program wrote has reached the RAM, and after it, so that the program reads the new contents: in this system a `fence` empties the data cache. A program that reads the destination while a copy runs gets either contents.
-- **Speed.** A copy inside a bank moves 4 bytes per clock cycle, 1 KiB in 258 cycles, because its reads and its writes take turns on the one port of the bank; a copy from one bank to the other moves 8. While a burst of a copy is on a bank, of up to 2 KiB, a read of the core from that bank waits; the code is in the other bank, so the core keeps fetching.
+- **Speed.** A copy inside a bank moves 4 bytes per clock cycle, 1 KiB in 259 cycles, because its reads and its writes take turns on the one port of the bank; a copy from one bank to the other moves 8. While a burst of a copy is on a bank, of up to 2 KiB, a read of the core from that bank waits; the code is in the other bank, so the core keeps fetching.
 - **Without the DMA** (`DMA=0`, the default) the region stays reserved: an access to it ends in a bus error, which the default handler reports as a trap.
 - **The interrupt is ours.** iDMA has none: the few lines that raise it are in [rtl/dma_subsystem.sv](rtl/dma_subsystem.sv).
 
