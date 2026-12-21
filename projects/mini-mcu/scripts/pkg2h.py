@@ -27,6 +27,7 @@ def constants(text):
     defines = []
     for kind, name, expr in re.findall(r"localparam\s+([^=;]*?)\s*(\w+)\s*=\s*([^;]+);", text):
         expr = re.sub(r"\d*'s?([hHdDbBoO])([0-9a-fA-F_]+)", literal, expr)
+        expr = re.sub(r"\b\w+'\(", "(", expr)
         try:
             values[name] = int(eval(expr, {"__builtins__": {}}, values))
         except Exception:

@@ -1,0 +1,21 @@
+// -----------------------------------------------------------------------------
+// Author: Simone Machetti
+// SPDX-License-Identifier: Apache-2.0
+// -----------------------------------------------------------------------------
+
+{
+  name: "axi_0_39",
+  target_dir: "axi_0_39",
+
+  upstream: {
+    url: "https://github.com/pulp-platform/axi.git",
+    rev: "fccffb5953ec8564218ba05e20adbedec845e014",
+  },
+
+  mapping: [
+    { from: "src/axi_rw_join.sv",         to: "axi_rw_join.sv" },
+    { from: "src/axi_rw_split.sv",        to: "axi_rw_split.sv" },
+    { from: "src/axi_to_detailed_mem.sv", to: "axi_to_detailed_mem.sv" },
+    { from: "src/axi_to_mem.sv",          to: "axi_to_mem.sv" },
+  ],
+}

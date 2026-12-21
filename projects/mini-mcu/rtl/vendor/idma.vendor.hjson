@@ -1,0 +1,33 @@
+// -----------------------------------------------------------------------------
+// Author: Simone Machetti
+// SPDX-License-Identifier: Apache-2.0
+// -----------------------------------------------------------------------------
+
+{
+  name: "idma",
+  target_dir: "idma",
+
+  upstream: {
+    url: "https://github.com/pulp-platform/iDMA.git",
+    rev: "28a36e5e07705549e59fc33db96ab681bc1ca88e",
+  },
+
+  mapping: [
+    { from: "src/include/idma/guard.svh",                  to: "guard.svh" },
+    { from: "src/backend/idma_axi_read.sv",                to: "idma_axi_read.sv" },
+    { from: "src/backend/idma_axi_write.sv",               to: "idma_axi_write.sv" },
+    { from: "target/rtl/idma_backend_rw_axi.sv",           to: "idma_backend_rw_axi.sv" },
+    { from: "src/backend/idma_channel_coupler.sv",         to: "idma_channel_coupler.sv" },
+    { from: "src/backend/idma_dataflow_element.sv",        to: "idma_dataflow_element.sv" },
+    { from: "src/backend/idma_error_handler.sv",           to: "idma_error_handler.sv" },
+    { from: "src/backend/idma_legalizer_page_splitter.sv", to: "idma_legalizer_page_splitter.sv" },
+    { from: "target/rtl/idma_legalizer_rw_axi.sv",         to: "idma_legalizer_rw_axi.sv" },
+    { from: "src/idma_pkg.sv",                             to: "idma_pkg.sv" },
+    { from: "target/rtl/idma_reg64_1d_reg_pkg.sv",         to: "idma_reg64_1d_reg_pkg.sv" },
+    { from: "target/rtl/idma_reg64_1d_reg_top.sv",         to: "idma_reg64_1d_reg_top.sv" },
+    { from: "target/rtl/idma_reg64_1d_top.sv",             to: "idma_reg64_1d_top.sv" },
+    { from: "src/frontend/idma_transfer_id_gen.sv",        to: "idma_transfer_id_gen.sv" },
+    { from: "target/rtl/idma_transport_layer_rw_axi.sv",   to: "idma_transport_layer_rw_axi.sv" },
+    { from: "src/include/idma/typedef.svh",                to: "typedef.svh" },
+  ],
+}

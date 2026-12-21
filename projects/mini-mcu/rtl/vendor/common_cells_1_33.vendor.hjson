@@ -1,0 +1,20 @@
+// -----------------------------------------------------------------------------
+// Author: Simone Machetti
+// SPDX-License-Identifier: Apache-2.0
+// -----------------------------------------------------------------------------
+
+{
+  name: "common_cells_1_33",
+  target_dir: "common_cells_1_33",
+
+  upstream: {
+    url: "https://github.com/pulp-platform/common_cells.git",
+    rev: "13f28aa0021fc22c0d01a12d618fda58d2c93239",
+  },
+
+  mapping: [
+    { from: "src/mem_to_banks_detailed.sv",    to: "mem_to_banks_detailed.sv" },
+    { from: "src/passthrough_stream_fifo.sv",  to: "passthrough_stream_fifo.sv" },
+    { from: "src/stream_fifo_optimal_wrap.sv", to: "stream_fifo_optimal_wrap.sv" },
+  ],
+}

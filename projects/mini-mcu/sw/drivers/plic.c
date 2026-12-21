@@ -37,9 +37,17 @@ void plic_init(void)
 
 void plic_enable(unsigned source, unsigned priority, irq_handler_t handler)
 {
+    uint32_t enabled = PLIC_ENABLE;
+
+    irq_register(IRQ_EXTERNAL, 0);
     handlers[source]      = handler;
     PLIC_PRIORITY(source) = priority;
-    PLIC_ENABLE          |= 1U << source;
+    PLIC_ENABLE           = 1U << source;
+    if (PLIC_CLAIM == source) {
+        PLIC_CLAIM = source;
+    }
+    PLIC_ENABLE = enabled | (1U << source);
+    irq_register(IRQ_EXTERNAL, plic_dispatch);
 }
 
 void plic_disable(unsigned source)

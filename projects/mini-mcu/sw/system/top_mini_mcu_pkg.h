@@ -21,14 +21,18 @@
 #define PLIC_SIZE        0x04000000
 #define UART_BASE        0x10000000
 #define UART_SIZE        0x00001000
+#define DMA_BASE         0x10001000
+#define DMA_SIZE         0x00001000
 #define RAM_BASE         0x80000000
 #define RAM_SIZE         0x01000000
+#define RAM_NUM_BANKS    2
+#define RAM_BANK_SIZE    0x00800000
 #define BOOT_ADDR_RAM    0x00010000
 #define BOOT_ADDR_DEBUG  0x00010040
-#define NUM_MASTERS      2
 #define MASTER_CPU       0
 #define MASTER_DEBUG     1
-#define NUM_SLAVES       4
+#define MASTER_DMA       2
+#define NUM_SLAVES       5
 #define SLAVE_DEBUG      0
 #define SLAVE_BOOT_ROM   1
 #define SLAVE_APB        2
@@ -37,6 +41,7 @@
 #define PLIC_NUM_TARGETS 2
 #define PLIC_MAX_PRIO    7
 #define UART_IRQ         1
+#define DMA_IRQ          2
 #define JTAG_IDCODE      0x00000001
 
 #endif

@@ -16,19 +16,20 @@ make sim PROJECT=mini-mcu TOP_LEVEL=top_mini_mcu OUT_DIR=sim_hello SW_DIR=tests/
 
 ## Design
 
-`top_mini_mcu` is made of five subsystems around an AXI4 crossbar:
+`top_mini_mcu` is made of five subsystems around an AXI4 crossbar, plus an optional one:
 
-| Subsystem              | Content                                                                                        |
-| ---------------------- | ---------------------------------------------------------------------------------------------- |
-| `cpu_subsystem`        | The core, `top_esa_core`, and its instruction and data caches                                  |
-| `bus_subsystem`        | The AXI4 crossbar, with the core and the debug module as masters                               |
-| `memory_subsystem`     | The boot ROM and the RAM, with an adapter that resolves the atomic accesses of the A extension |
-| `peripheral_subsystem` | The timer and software interrupts (CLINT), the interrupt controller (PLIC) and the UART        |
-| `debug_subsystem`      | The RISC-V debug module behind JTAG                                                            |
+| Subsystem              | Content                                                                                                                      |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `cpu_subsystem`        | The core, `top_esa_core`, and its instruction and data caches                                                                |
+| `bus_subsystem`        | The AXI4 crossbar, with the core, the debug module and the DMA as masters                                                    |
+| `memory_subsystem`     | The boot ROM and the RAM: two single-port banks, each behind an adapter that resolves the atomic accesses of the A extension |
+| `peripheral_subsystem` | The timer and software interrupts (CLINT), the interrupt controller (PLIC) and the UART                                      |
+| `debug_subsystem`      | The RISC-V debug module behind JTAG                                                                                          |
+| `dma_subsystem`        | A DMA that copies memory on its own bus port; only with `DMA=1` (see [DMA](#dma))                                            |
 
 The core is the block under exploration and the only one meant for synthesis; today it is the pipeline of the OpenHW CVA6, kept in its own repository. The rest exists to run and debug programs on it. Every component that is not ours is vendored, unmodified or with a few small patches kept next to it, the hardware under [rtl/vendor/](rtl/vendor/) and the software under [sw/vendor/](sw/vendor/), one folder and one manifest per repository; `make vendor PROJECT=mini-mcu` fetches them again with [scripts/vendor.py](scripts/vendor.py).
 
-After reset the core starts in the boot ROM, which either jumps to the program in the RAM or waits for the debugger. The memory map is in [rtl/top_mini_mcu_pkg.sv](rtl/top_mini_mcu_pkg.sv), the only place the hardware and the software take it from:
+After reset the core starts in the boot ROM, which either jumps to the program in the RAM or waits for the debugger. The RAM is two banks of 8 MiB, each a single-port memory with its own port on the crossbar: the first holds the code of the program, the second its data, heap and stack. The memory map is in [rtl/top_mini_mcu_pkg.sv](rtl/top_mini_mcu_pkg.sv), the only place the hardware and the software take it from:
 
 | Region   | Base          | Size    |
 | -------- | ------------- | ------- |
@@ -37,6 +38,7 @@ After reset the core starts in the boot ROM, which either jumps to the program i
 | CLINT    | `0x0200_0000` | 768 KiB |
 | PLIC     | `0x0C00_0000` | 64 MiB  |
 | UART     | `0x1000_0000` | 4 KiB   |
+| DMA      | `0x1000_1000` | 4 KiB   |
 | RAM      | `0x8000_0000` | 16 MiB  |
 
 ## Top-level modules
@@ -48,7 +50,7 @@ After reset the core starts in the boot ROM, which either jumps to the program i
 
 ## Configuration
 
-The core is configured with preprocessor defines, passed as `DEFINES="KEY=VAL ..."` to `make sim` and `make syn`:
+The core and the system are configured with preprocessor defines, passed as `DEFINES="KEY=VAL ..."` to `make sim` and `make syn`:
 
 | Define        | Default | Meaning                                            |
 | ------------- | ------- | -------------------------------------------------- |
@@ -57,6 +59,7 @@ The core is configured with preprocessor defines, passed as `DEFINES="KEY=VAL ..
 | `FPU`         | `0`     | `1` adds the FPU: F at 32 bits, F and D at 64 bits |
 | `CVXIF`       | `0`     | `1` enables the coprocessor interface              |
 | `RVFI_ENABLE` | unset   | `1` writes the instruction trace; simulation only  |
+| `DMA`         | `0`     | `1` adds the DMA to the system                     |
 
 The program must be compiled for the same instruction set, with `MARCH` and `MABI`:
 
@@ -76,7 +79,7 @@ make sim PROJECT=mini-mcu TOP_LEVEL=top_mini_mcu OUT_DIR=sim_hello64 SW_DIR=test
 
 ## Testbenches
 
-`tb_top_mini_mcu` loads the boot ROM and the program into the memories, prints every character the program sends over the UART, and ends the run when the program exits: `PASSED` for exit code 0, an error for any other code. Its parameters are passed as `PARAMS="KEY=VAL ..."`:
+`tb_top_mini_mcu` loads the boot ROM and the program into the memories, reading their ELF files and writing each part to the memory its address falls in, prints every character the program sends over the UART, and ends the run when the program exits: `PASSED` for exit code 0, an error for any other code. Its parameters are passed as `PARAMS="KEY=VAL ..."`:
 
 | Parameter     | Default   | Meaning                                                                         |
 | ------------- | --------- | ------------------------------------------------------------------------------- |
@@ -93,12 +96,12 @@ The JTAG port of the system is the port of the testbench. The simulation has a C
 | Folder                | Content                                                                                                                                             |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `sw/system/`          | Startup code and trap entry, the default exception handler and the interrupt table, C library hooks, linker script and the header of the memory map |
-| `sw/drivers/`         | One driver per peripheral: `uart`, `clint`, `plic`                                                                                                  |
+| `sw/drivers/`         | One driver per peripheral: `uart`, `clint`, `plic`, `dma`                                                                                           |
 | `sw/boot_rom/`        | The boot ROM code                                                                                                                                   |
 | `sw/tests/<program>/` | One folder per program of ours                                                                                                                      |
 | `sw/vendor/`          | Vendored software: the RISC-V ISA tests                                                                                                             |
 
-A program is plain C with a `main`: `printf` goes to the UART and the value `main` returns is the exit code of the run. To add one, put its sources in a new folder under `sw/tests/` and select it with `SW_DIR=tests/<program>`. `SW` picks single files out of a folder that holds several programs, as the ISA tests do. The system and the drivers are compiled into every program; what a program does not use is dropped at link time.
+A program is plain C with a `main`: `printf` goes to the UART and the value `main` returns is the exit code of the run. The linker script places the code in the first bank of the RAM and everything else in the second: constants, variables, heap and, from the top down, the stack. To add one, put its sources in a new folder under `sw/tests/` and select it with `SW_DIR=tests/<program>`. `SW` picks single files out of a folder that holds several programs, as the ISA tests do. The system and the drivers are compiled into every program; what a program does not use is dropped at link time.
 
 The constants of the memory map reach the C code through `sw/system/top_mini_mcu_pkg.h`. It is generated from [rtl/top_mini_mcu_pkg.sv](rtl/top_mini_mcu_pkg.sv) by [scripts/pkg2h.py](scripts/pkg2h.py), which `make sw-pkg` runs and every build runs first: do not edit it by hand, and commit it when the package changes.
 
@@ -113,10 +116,10 @@ make sim-run   PROJECT=mini-mcu OUT_DIR=sim_sw SW_DIR=tests/hello_world
 
 The core has a single trap entry, so the table of handlers is in software, on two levels:
 
-| Level                                                               | Table              | Filled with    | Header                      |
-| ------------------------------------------------------------------- | ------------------ | -------------- | --------------------------- |
-| Cause of the interrupt: software and timer (CLINT), external (PLIC) | in `sw/system/`    | `irq_register` | [trap.h](sw/system/trap.h)  |
-| Source of an external interrupt: the UART is source `UART_IRQ`      | in the PLIC driver | `plic_enable`  | [plic.h](sw/drivers/plic.h) |
+| Level                                                                             | Table              | Filled with    | Header                      |
+| --------------------------------------------------------------------------------- | ------------------ | -------------- | --------------------------- |
+| Cause of the interrupt: software and timer (CLINT), external (PLIC)               | in `sw/system/`    | `irq_register` | [trap.h](sw/system/trap.h)  |
+| Source of an external interrupt: the UART is source `UART_IRQ`, the DMA `DMA_IRQ` | in the PLIC driver | `plic_enable`  | [plic.h](sw/drivers/plic.h) |
 
 A handler is a plain C function. It runs with the interrupts off, must remove the reason of its interrupt in the peripheral before it returns, and must not use floating point: the trap entry saves the integer registers only. An exception does not return: the default handler prints its cause and ends the program with exit code 1.
 
@@ -135,6 +138,32 @@ One program per peripheral, each self-checking, with the number of errors as exi
 | `tests/clint` | the timer interrupt, taken once and at its time, and the software interrupt                                                                            |
 | `tests/plic`  | an external interrupt through the PLIC: masked by the threshold, held pending, taken once when let through, and not taken while its source is disabled |
 | `tests/uart`  | the UART in loopback: characters received by polling and by the receive interrupt                                                                      |
+| `tests/dma`   | the DMA, on a system built with `DMA=1`: copies of several lengths and alignments, two queued copies, and a copy completed by the interrupt            |
+
+## DMA
+
+The DMA is optional: `DEFINES="DMA=1"` adds it, and without it the system is the one described so far. It is the [iDMA](https://github.com/pulp-platform/iDMA) of the PULP platform, vendored unmodified, in its simplest form: one-dimensional copies between two addresses of any alignment, over AXI4.
+
+```bash
+make sim PROJECT=mini-mcu TOP_LEVEL=top_mini_mcu OUT_DIR=sim_dma SW_DIR=tests/dma DEFINES="DMA=1"
+```
+
+| Side       | Connection                                                                                       |
+| ---------- | ------------------------------------------------------------------------------------------------ |
+| Bus master | Third master of the crossbar: it reads the source and writes the destination by itself           |
+| Registers  | On the APB bus of the peripherals, at the `DMA` region of the memory map                         |
+| Interrupt  | Source `DMA_IRQ` of the PLIC: raised when a copy completes, removed by reading which copy it was |
+
+A program uses it through [dma.h](sw/drivers/dma.h): `dma_copy` starts a copy and returns at once, `dma_wait` waits for it, `dma_done` tells the last copy completed, and a handler given to `plic_enable` is called at each completion. A second copy can be started while the first runs; it waits in a queue of two.
+
+What to know:
+
+- **The data cache.** The DMA reads and writes the RAM behind the data cache of the core. The driver executes a `fence` before a copy, so that what the program wrote has reached the RAM, and after it, so that the program reads the new contents: in this system a `fence` empties the data cache. A program that reads the destination while a copy runs gets either contents.
+- **Speed.** A copy inside a bank moves 4 bytes per clock cycle, 1 KiB in 258 cycles, because its reads and its writes take turns on the one port of the bank; a copy from one bank to the other moves 8. While a burst of a copy is on a bank, of up to 2 KiB, a read of the core from that bank waits; the code is in the other bank, so the core keeps fetching.
+- **Without the DMA** (`DMA=0`, the default) the region stays reserved: an access to it ends in a bus error, which the default handler reports as a trap.
+- **The interrupt is ours.** iDMA has none: the few lines that raise it are in [rtl/dma_subsystem.sv](rtl/dma_subsystem.sv).
+
+Two things in the rest of the system exist for a master like this one, which reads and writes the same memory at the same time: each bank serves a read burst and a write burst together, one word of each in turn on its single port, and the crossbar lets a master keep several accesses open. With one burst at a time, or one access at a time, a copy stops halfway, each side waiting for the other.
 
 ## ISA tests
 
@@ -163,6 +192,8 @@ With `COMPARE=1` it also compares the trace of every test with Spike (see [Instr
 ```bash
 COMPARE=1 bash projects/mini-mcu/scripts/isa_tests.sh rv32_single
 ```
+
+`DEFINES="KEY=VAL ..."` in front of the command adds defines to every build, for example `DEFINES="DMA=1"` to run the tests on the system with the DMA.
 
 Four tests are run but not compared, because the core and Spike legitimately behave differently in them: `ua/lrsc` (Spike drops the reservation every 5,000 instructions, so a store conditional that succeeds on the core can fail there), `mi/ma_addr` (`mtval`), `mi/ma_fetch` (`misa`) and `mi/mcsr` (`marchid`). They are listed in `NO_COMPARE` at the top of the script.
 

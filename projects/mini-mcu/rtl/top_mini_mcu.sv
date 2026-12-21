@@ -5,10 +5,11 @@
 // Description:
 //   Simulation system around the CVA6 pipeline: a CPU subsystem (the pipeline
 //   and its caches), an AXI4 crossbar, a memory subsystem (boot ROM and RAM), a
-//   peripheral subsystem (CLINT, PLIC and UART on an APB bus) and a debug
-//   subsystem (the debug module behind JTAG). Only the pipeline, top_esa_core
-//   inside the CPU subsystem, is synthesized; the rest exists to run and debug
-//   bare-metal programs on it in simulation.
+//   peripheral subsystem (CLINT, PLIC and UART on an APB bus), a debug
+//   subsystem (the debug module behind JTAG) and, with the define DMA, a DMA
+//   subsystem. Only the pipeline, top_esa_core inside the CPU subsystem, is
+//   synthesized; the rest exists to run and debug bare-metal programs on it in
+//   simulation.
 //
 //   After reset the core starts in the boot ROM, at the entry boot_select_i
 //   chooses: 0 jumps to the program in the RAM, 1 waits for the debugger. The
@@ -52,6 +53,8 @@ module top_mini_mcu
         CVA6Cfg.NonIdempotentLength[1]   == PLIC_SIZE &&
         CVA6Cfg.NonIdempotentAddrBase[2] == UART_BASE &&
         CVA6Cfg.NonIdempotentLength[2]   == UART_SIZE &&
+        CVA6Cfg.NonIdempotentAddrBase[3] == DMA_BASE &&
+        CVA6Cfg.NonIdempotentLength[3]   == DMA_SIZE &&
         CVA6Cfg.DmBaseAddress            == DEBUG_BASE;
 
     logic                            sys_rst_n;
@@ -60,6 +63,11 @@ module top_mini_mcu
     logic [                     1:0] irq;
     logic                            ipi;
     logic                            time_irq;
+    /* verilator lint_off UNUSEDSIGNAL */
+    apb_req_t                        dma_apb_req;
+    /* verilator lint_on UNUSEDSIGNAL */
+    apb_rsp_t                        dma_apb_rsp;
+    logic                            dma_irq;
     logic [        CVA6Cfg.VLEN-1:0] boot_addr;
 
     axi_mst_req_t  [NUM_MASTERS-1:0] mst_req;
@@ -110,22 +118,40 @@ module top_mini_mcu
         .rst_ni    (sys_rst_n),
         .rom_req_i (slv_req[SLAVE_BOOT_ROM]),
         .rom_resp_o(slv_resp[SLAVE_BOOT_ROM]),
-        .ram_req_i (slv_req[SLAVE_RAM]),
-        .ram_resp_o(slv_resp[SLAVE_RAM])
+        .ram_req_i (slv_req[SLAVE_RAM+:RAM_NUM_BANKS]),
+        .ram_resp_o(slv_resp[SLAVE_RAM+:RAM_NUM_BANKS])
     );
 
     peripheral_subsystem peripheral_subsystem_i (
-        .clk_i     (clk_i),
-        .rst_ni    (sys_rst_n),
-        .rtc_i     (rtc_i),
-        .axi_req_i (slv_req[SLAVE_APB]),
-        .axi_resp_o(slv_resp[SLAVE_APB]),
-        .uart_rx_i (uart_rx_i),
-        .uart_tx_o (uart_tx_o),
-        .irq_o     (irq),
-        .ipi_o     (ipi),
-        .time_irq_o(time_irq)
+        .clk_i        (clk_i),
+        .rst_ni       (sys_rst_n),
+        .rtc_i        (rtc_i),
+        .axi_req_i    (slv_req[SLAVE_APB]),
+        .axi_resp_o   (slv_resp[SLAVE_APB]),
+        .uart_rx_i    (uart_rx_i),
+        .uart_tx_o    (uart_tx_o),
+        .dma_apb_req_o(dma_apb_req),
+        .dma_apb_rsp_i(dma_apb_rsp),
+        .dma_irq_i    (dma_irq),
+        .irq_o        (irq),
+        .ipi_o        (ipi),
+        .time_irq_o   (time_irq)
     );
+
+    if (DMA_EN) begin : gen_dma
+        dma_subsystem dma_subsystem_i (
+            .clk_i     (clk_i),
+            .rst_ni    (sys_rst_n),
+            .apb_req_i (dma_apb_req),
+            .apb_rsp_o (dma_apb_rsp),
+            .axi_req_o (mst_req[MASTER_DMA]),
+            .axi_resp_i(mst_resp[MASTER_DMA]),
+            .irq_o     (dma_irq)
+        );
+    end else begin : gen_no_dma
+        assign dma_apb_rsp = '{pready: 1'b1, prdata: '0, pslverr: 1'b1};
+        assign dma_irq     = 1'b0;
+    end
 
     debug_subsystem debug_subsystem_i (
         .clk_i       (clk_i),
