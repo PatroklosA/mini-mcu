@@ -46,7 +46,6 @@ build() {
         -o "${OUT}/${name}.elf"
 
     "${SEL_SW_PREFIX}objdump" -d "${OUT}/${name}.elf" > "${OUT}/${name}.dump"
-    "${SEL_SW_PREFIX}objcopy" -O binary "${OUT}/${name}.elf" "${OUT}/${name}.bin"
 }
 
 inc_extra=()

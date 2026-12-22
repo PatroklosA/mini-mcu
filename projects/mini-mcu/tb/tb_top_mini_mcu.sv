@@ -4,23 +4,23 @@
 //
 // Description:
 //   Testbench for top_mini_mcu: runs a bare-metal program built by the flow.
-//   The plusargs SW_BUILD_DIR and SW give the folder of the built images and
-//   the name of the program. While the reset is active, boot_rom.bin is written
-//   into the boot ROM and, unless PRELOAD is 0, <SW>.bin into the initial
-//   contents of the RAM, both packed into 64-bit words. With BOOT_SELECT the
+//   The plusargs SW_BUILD_DIR and SW give the folder of the built programs and
+//   the name of the program. While the reset is active, the testbench reads
+//   boot_rom.elf and, unless PRELOAD is 0, <SW>.elf, and writes every loadable
+//   segment into the memory its address falls in: the boot ROM or one of the
+//   RAM banks, the code of a program in the first and its data in the second.
+//   Both 32-bit and 64-bit ELF files are read. With BOOT_SELECT the
 //   core does not start the program: it waits in the boot ROM for a debugger,
 //   which starts the preloaded program or, with an empty RAM, loads it first. A
 //   UART receiver prints every character the program sends, at 32 clock cycles
 //   per bit. The run ends when the program writes tohost, the last 16 bytes of
 //   the RAM: bit 0 is set and the bits above are the exit code, 0 for a pass.
 //   It ends with a fatal error on any other exit code, or when the program has
-//   not ended after MAX_CYCLES clock cycles. The plusarg MEM_MODEL selects the
-//   model of the memory hierarchy behind the L1 caches (mem_latency_model):
-//   cache (the default), warm, spm or flat. Before the verdict, the testbench
-//   prints the model and how many accesses each level of the hierarchy
-//   answered: the instruction reads, the data reads and the data writes that
-//   the L1 caches sent to the RAM, and how many of them were the first to
-//   their line. The real-time clock of the CLINT
+//   not ended after MAX_CYCLES clock cycles. With the memory model (MEM_MODEL),
+//   a run that passes first prints the mode of the model and how many accesses
+//   each level of the memory hierarchy answered: the instruction reads, the
+//   data reads and the data writes that the L1 caches sent to the RAM, and how
+//   many of them were the first to their line. The real-time clock of the CLINT
 //   ticks every 16 clock cycles. The JTAG port of the system is the port of the
 //   testbench: the C++ top (tb_top_mini_mcu.cpp) drives it, from a debugger or
 //   idle. Dumps activity.vcd, limited to the pipeline, when compiled with VCD.
@@ -71,6 +71,7 @@ module tb_top_mini_mcu
     localparam int          RESET_CYCLES    = 8;
     localparam int          UART_BIT_CYCLES = 32;
     localparam logic [63:0] TOHOST_ADDR     = RAM_BASE + RAM_SIZE - 64'd16;
+    localparam int          TOHOST_BANK     = RAM_NUM_BANKS - 1;
 
     logic        clk_i;
     logic        rst_ni;
@@ -80,11 +81,11 @@ module tb_top_mini_mcu
     logic        tohost_valid;
     logic [30:0] exit_code;
 
+    logic [2:0][2:0][63:0] mem_stat;
+    logic [2:0][63:0]      mem_first;
+
     string sw_build_dir;
     string sw;
-    string mem_model;
-    int    fd;
-    int    c;
     int    cycles;
 
     top_mini_mcu dut (
@@ -101,9 +102,18 @@ module tb_top_mini_mcu
         .uart_tx_o    (uart_tx)
     );
 
-    assign tohost_valid = dut.memory_subsystem_i.ram_req && dut.memory_subsystem_i.ram_we &&
-                          (dut.memory_subsystem_i.ram_addr == TOHOST_ADDR);
-    assign exit_code    = dut.memory_subsystem_i.ram_wdata[31:1];
+    assign tohost_valid = dut.memory_subsystem_i.ram_req[TOHOST_BANK] &&
+                          dut.memory_subsystem_i.ram_we[TOHOST_BANK] &&
+                          (dut.memory_subsystem_i.ram_addr[TOHOST_BANK] == TOHOST_ADDR);
+    assign exit_code    = dut.memory_subsystem_i.ram_wdata[TOHOST_BANK][31:1];
+
+    if (MEM_MODEL_EN) begin : gen_mem_stats
+        assign mem_stat  = dut.gen_mem_model.mem_latency_model_i.stat_q;
+        assign mem_first = dut.gen_mem_model.mem_latency_model_i.first_q;
+    end else begin : gen_no_mem_stats
+        assign mem_stat  = '0;
+        assign mem_first = '0;
+    end
 
     initial clk_i = 1'b0;
     always #(CLK_HALF) clk_i = ~clk_i;
@@ -111,43 +121,114 @@ module tb_top_mini_mcu
     initial rtc_i = 1'b0;
     always #(RTC_HALF) rtc_i = ~rtc_i;
 
-    function automatic int open_image(input string name);
-        int image = $fopen({sw_build_dir, "/", name, ".bin"}, "rb");
-        if (image == 0) begin
-            $error("cannot open %s/%s.bin", sw_build_dir, name);
-            $fatal;
+    function automatic string count(input logic [63:0] value, input int width);
+        string text = $sformatf("%0d", value);
+        while (text.len() < width) begin
+            text = {" ", text};
         end
-        return image;
+        return text;
     endfunction
 
-    // One line per kind of access, in the order of stat_q of mem_latency_model.
     function automatic void print_mem_stats();
-        string kinds [3] = '{"instruction reads", "data reads", "data writes"};
-        case (mem_model)
-            "flat":  $display("\ntop_mini_mcu: memory model flat (no latency added)");
-            "cache": $display("\ntop_mini_mcu: memory model cache (L2 %0d, L3 %0d, DRAM %0d cycles)",
-                              L2_LATENCY,
-                              MEM_LATENCY_CUMULATIVE ? L2_LATENCY + L3_LATENCY : L3_LATENCY,
-                              MEM_LATENCY_CUMULATIVE ? L2_LATENCY + L3_LATENCY + DRAM_LATENCY : DRAM_LATENCY);
-            "warm":  $display("\ntop_mini_mcu: memory model warm (L2 %0d, L3 %0d, DRAM %0d cycles, first use of a line in L2)",
-                              L2_LATENCY,
-                              MEM_LATENCY_CUMULATIVE ? L2_LATENCY + L3_LATENCY : L3_LATENCY,
-                              MEM_LATENCY_CUMULATIVE ? L2_LATENCY + L3_LATENCY + DRAM_LATENCY : DRAM_LATENCY);
-            default: $display("\ntop_mini_mcu: memory model spm (data in L2 %0d, instructions in L3 %0d cycles)",
-                              L2_LATENCY, L3_LATENCY);
+        string kinds [3] = '{"Instruction reads", "Data reads", "Data writes"};
+        bit    walked    = MEM_LATENCY_CUMULATIVE && MEM_MODE != MEM_MODE_SPM;
+        int    l3_wait   = walked ? L2_LATENCY + L3_LATENCY : L3_LATENCY;
+        int    dram_wait = walked ? L2_LATENCY + L3_LATENCY + DRAM_LATENCY : DRAM_LATENCY;
+        case (MEM_MODE)
+            MEM_MODE_FLAT: begin
+                $display("\nMemory model: flat (no latency)\n");
+                $display("%17s %7s", "", "RAM");
+            end
+            MEM_MODE_CACHE: begin
+                $display("\nMemory model: cache (L2 %0d, L3 %0d, DRAM %0d cycles)\n",
+                         L2_LATENCY, l3_wait, dram_wait);
+                $display("%17s %7s %7s %7s %11s", "", "L2", "L3", "DRAM", "First use");
+            end
+            MEM_MODE_WARM: begin
+                $display("\nMemory model: warm (L2 %0d, L3 %0d, DRAM %0d cycles, first use L2)\n",
+                         L2_LATENCY, l3_wait, dram_wait);
+                $display("%17s %7s %7s %7s %11s", "", "L2", "L3", "DRAM", "First use");
+            end
+            default: begin
+                $display("\nMemory model: spm (data in L2 %0d, instructions in L3 %0d cycles)\n",
+                         L2_LATENCY, L3_LATENCY);
+                $display("%17s %7s %7s", "", "L2", "L3");
+            end
         endcase
         for (int k = 0; k < 3; k++) begin
-            if (mem_model == "flat") begin
-                $display("top_mini_mcu: %-17s RAM %0d", kinds[k], dut.mem_latency_model_i.stat_q[k][2]);
-            end else if (mem_model == "spm") begin
-                $display("top_mini_mcu: %-17s L2 %0d, L3 %0d", kinds[k],
-                         dut.mem_latency_model_i.stat_q[k][0], dut.mem_latency_model_i.stat_q[k][1]);
-            end else begin
-                $display("top_mini_mcu: %-17s L2 %0d, L3 %0d, DRAM %0d, first use of a line %0d", kinds[k],
-                         dut.mem_latency_model_i.stat_q[k][0], dut.mem_latency_model_i.stat_q[k][1],
-                         dut.mem_latency_model_i.stat_q[k][2], dut.mem_latency_model_i.first_q[k]);
+            string l2    = count(mem_stat[k][0], 7);
+            string l3    = count(mem_stat[k][1], 7);
+            string dram  = count(mem_stat[k][2], 7);
+            string first = count(mem_first[k], 11);
+            case (MEM_MODE)
+                MEM_MODE_FLAT: $display("%-17s %s", kinds[k], dram);
+                MEM_MODE_SPM:  $display("%-17s %s %s", kinds[k], l2, l3);
+                default:       $display("%-17s %s %s %s %s", kinds[k], l2, l3, dram, first);
+            endcase
+        end
+    endfunction
+
+    function automatic longint elf_field(input int file, input longint offset, input int size);
+        longint value = 0;
+        void'($fseek(file, int'(offset), 0));
+        for (int i = 0; i < size; i++) begin
+            value |= {56'b0, 8'($fgetc(file))} << (8 * i);
+        end
+        return value;
+    endfunction
+
+    function automatic void write_byte(input logic [63:0] addr, input logic [7:0] data);
+        int index;
+        int shift;
+        if (addr >= BOOT_ROM_BASE && addr < BOOT_ROM_BASE + BOOT_ROM_SIZE) begin
+            index = int'((addr - BOOT_ROM_BASE) / 8);
+            shift = int'(8 * (addr % 8));
+            dut.memory_subsystem_i.boot_rom_i.mem[index][shift +: 8] = data;
+        end else if (addr >= RAM_BASE && addr < RAM_BASE + RAM_BANK_SIZE) begin
+            index = int'((addr - RAM_BASE) / 8);
+            shift = int'(8 * (addr % 8));
+            dut.memory_subsystem_i.gen_ram_bank[0].ram_i.init_val[index][shift +: 8] = data;
+        end else if (addr >= RAM_BASE + RAM_BANK_SIZE && addr < RAM_BASE + RAM_SIZE) begin
+            index = int'((addr - RAM_BASE - RAM_BANK_SIZE) / 8);
+            shift = int'(8 * (addr % 8));
+            dut.memory_subsystem_i.gen_ram_bank[1].ram_i.init_val[index][shift +: 8] = data;
+        end else begin
+            $error("address 0x%h of the program is in no memory", addr);
+            $fatal;
+        end
+    endfunction
+
+    function automatic void load_elf(input string name);
+        int     file = $fopen({sw_build_dir, "/", name, ".elf"}, "rb");
+        bit     wide;
+        longint headers;
+        longint entry_size;
+        longint entries;
+        longint entry;
+        longint offset;
+        longint addr;
+        longint size;
+        if (file == 0) begin
+            $error("cannot open %s/%s.elf", sw_build_dir, name);
+            $fatal;
+        end
+        wide       = elf_field(file, 4, 1) == 2;
+        headers    = elf_field(file, wide ? 32 : 28, wide ? 8 : 4);
+        entry_size = elf_field(file, wide ? 54 : 42, 2);
+        entries    = elf_field(file, wide ? 56 : 44, 2);
+        for (longint i = 0; i < entries; i++) begin
+            entry = headers + i * entry_size;
+            if (elf_field(file, entry, 4) == 1) begin
+                offset = elf_field(file, entry + (wide ?  8 :  4), wide ? 8 : 4);
+                addr   = elf_field(file, entry + (wide ? 24 : 12), wide ? 8 : 4);
+                size   = elf_field(file, entry + (wide ? 32 : 16), wide ? 8 : 4);
+                void'($fseek(file, int'(offset), 0));
+                for (longint j = 0; j < size; j++) begin
+                    write_byte(addr + j, 8'($fgetc(file)));
+                end
             end
         end
+        $fclose(file);
     endfunction
 
     initial begin
@@ -170,19 +251,6 @@ module tb_top_mini_mcu
             $error("no program: set SW_DIR");
             $fatal;
         end
-        if (!$value$plusargs("MEM_MODEL=%s", mem_model)) begin
-            mem_model = "cache";
-        end
-        case (mem_model)
-            "flat":  dut.mem_model = MEM_MODEL_FLAT;
-            "cache": dut.mem_model = MEM_MODEL_CACHE;
-            "warm":  dut.mem_model = MEM_MODEL_WARM;
-            "spm":   dut.mem_model = MEM_MODEL_SPM;
-            default: begin
-                $error("unknown MEM_MODEL %s: flat, cache, warm or spm", mem_model);
-                $fatal;
-            end
-        endcase
         $display("\nStarting top_mini_mcu verification (program %s)...\n", sw);
 `ifdef VCD
         $dumpfile("activity.vcd");
@@ -192,22 +260,9 @@ module tb_top_mini_mcu
         rst_ni = 1'b0;
         @(posedge clk_i);
 
-        fd = open_image("boot_rom");
-        c  = $fgetc(fd);
-        for (int i = 0; c >= 0; i++) begin
-            dut.memory_subsystem_i.boot_rom_i.mem[i/8][8*(i%8) +: 8] = c[7:0];
-            c = $fgetc(fd);
-        end
-        $fclose(fd);
-
+        load_elf("boot_rom");
         if (PRELOAD) begin
-            fd = open_image(sw);
-            c  = $fgetc(fd);
-            for (int i = 0; c >= 0; i++) begin
-                dut.memory_subsystem_i.ram_i.init_val[i/8][8*(i%8) +: 8] = c[7:0];
-                c = $fgetc(fd);
-            end
-            $fclose(fd);
+            load_elf(sw);
         end
 
         repeat (RESET_CYCLES) @(posedge clk_i);
@@ -228,7 +283,9 @@ module tb_top_mini_mcu
             $error("top_mini_mcu: program %s FAILED with exit code %0d", sw, exit_code);
             $fatal;
         end
-        print_mem_stats();
+        if (MEM_MODEL_EN) begin
+            print_mem_stats();
+        end
         $display("\ntop_mini_mcu: program %s PASSED in %0d cycles!\n", sw, cycles);
         $finish;
     end

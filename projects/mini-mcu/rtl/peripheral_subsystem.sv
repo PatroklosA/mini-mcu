@@ -10,6 +10,8 @@
 //   interrupts of the core; its time counter advances on the rising edges of
 //   rtc_i. The PLIC gives the external interrupts, with the UART as its source
 //   UART_IRQ; its register interface sits behind an APB-to-register bridge.
+//   A fourth APB port leaves the subsystem for the registers of the DMA, whose
+//   interrupt comes back as source DMA_IRQ of the PLIC.
 // -----------------------------------------------------------------------------
 
 `timescale 1 ns/1 ps
@@ -28,23 +30,29 @@ module peripheral_subsystem
     output axi_slv_resp_t axi_resp_o,
     input  logic          uart_rx_i,
     output logic          uart_tx_o,
+    output apb_req_t      dma_apb_req_o,
+    input  apb_rsp_t      dma_apb_rsp_i,
+    input  logic          dma_irq_i,
     output logic [1:0]    irq_o,
     output logic          ipi_o,
     output logic          time_irq_o
 );
 
-    localparam int NUM_APB   = 3;
+    localparam int NUM_APB   = 4;
     localparam int APB_CLINT = 0;
     localparam int APB_PLIC  = 1;
     localparam int APB_UART  = 2;
+    localparam int APB_DMA   = 3;
 
     localparam logic [NUM_APB-1:0][31:0] APB_START = {
+        DMA_BASE[31:0],
         UART_BASE[31:0],
         PLIC_BASE[31:0],
         CLINT_BASE[31:0]
     };
 
     localparam logic [NUM_APB-1:0][31:0] APB_END = {
+        DMA_BASE[31:0]   + DMA_SIZE[31:0]   - 32'd1,
         UART_BASE[31:0]  + UART_SIZE[31:0]  - 32'd1,
         PLIC_BASE[31:0]  + PLIC_SIZE[31:0]  - 32'd1,
         CLINT_BASE[31:0] + CLINT_SIZE[31:0] - 32'd1
@@ -107,12 +115,27 @@ module peripheral_subsystem
     assign s_pready[APB_CLINT]  = clint_rsp.pready;
     assign s_pslverr[APB_CLINT] = clint_rsp.pslverr;
 
+    assign dma_apb_req_o = '{
+        paddr:   s_paddr[APB_DMA],
+        pprot:   '0,
+        psel:    s_psel[APB_DMA],
+        penable: s_penable[APB_DMA],
+        pwrite:  s_pwrite[APB_DMA],
+        pwdata:  s_pwdata[APB_DMA],
+        pstrb:   '1
+    };
+
+    assign s_prdata[APB_DMA]  = dma_apb_rsp_i.prdata;
+    assign s_pready[APB_DMA]  = dma_apb_rsp_i.pready;
+    assign s_pslverr[APB_DMA] = dma_apb_rsp_i.pslverr;
+
     assign time_irq_o = clint_time_irq[0];
     assign ipi_o      = clint_ipi[0];
 
     always_comb begin
         plic_irq_sources             = '0;
         plic_irq_sources[UART_IRQ-1] = uart_irq;
+        plic_irq_sources[DMA_IRQ-1]  = dma_irq_i;
     end
 
     axi2apb_64_32 #(

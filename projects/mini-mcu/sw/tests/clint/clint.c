@@ -8,9 +8,9 @@
 //   once, at its time and not before, and the software interrupt is taken once.
 //   Each handler removes the reason of its interrupt and returns to the
 //   program. The exit code is the number of errors. The timer interrupt may be
-//   late by LATE_TICKS, of 16 clock cycles each: its handler runs for the first
-//   time, so its code comes from the main memory, at 145 cycles per line (L2,
-//   L3 and the DRAM, searched in turn). Measured 24 ticks late.
+//   late by LATE_TICKS, of 16 clock cycles each: the limit leaves room for the
+//   memory model, with which the code of the handler, run for the first time,
+//   comes from the main memory.
 // -----------------------------------------------------------------------------
 
 #include <stdio.h>

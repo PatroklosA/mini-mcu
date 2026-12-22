@@ -17,7 +17,7 @@ Pre-synthesis functional simulation (`make sim`, or its two halves: `make sim-bu
 **Outputs**
 
 - Simulation binary + logs (`compile.log`, `run.log`)
-- Program images, with `SW_DIR` (`sw/<name>.elf`, `.dump`, `.bin`)
+- Program images, with `SW_DIR` (`sw/<name>.elf`, `.dump`)
 - Switching activity `.vcd` (with `VCD=1`)
 
 ## SYN — Yosys (yosys-slang frontend, ABC mapper), optional OpenROAD threshold-voltage swap

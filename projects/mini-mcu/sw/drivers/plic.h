@@ -12,7 +12,9 @@
 //   of the interrupt in the peripheral.
 //
 //     plic_init       threshold 0 and the external interrupt of the core taken
-//     plic_enable     priority and handler of a source, and the source enabled
+//     plic_enable     priority and handler of a source, and the source enabled;
+//                     an interrupt the source raised and withdrew before is
+//                     dropped, since the PLIC would otherwise still deliver it
 //     plic_disable    a source disabled
 //     plic_threshold  priority a source must exceed to interrupt
 //     plic_pending    sources waiting to be served, one bit per source

@@ -4,10 +4,14 @@
 //
 // Description:
 //   Waveform tracing of top_mini_mcu in tb_top_mini_mcu: only the pipeline,
-//   top_esa_core, is traced.
+//   top_esa_core, is traced. Lint waiver for the AXI4 buses between the
+//   subsystems: each is one struct, so the simulator takes the independent
+//   paths through its fields, across the crossbar, for one combinational loop.
 // -----------------------------------------------------------------------------
 
 `verilator_config
 
 tracing_off -scope "tb_top_mini_mcu.dut"
 tracing_on  -scope "tb_top_mini_mcu.dut.cpu_subsystem_i.top_esa_core_i"
+
+lint_off -rule UNOPTFLAT -file "*/rtl/*_subsystem.sv"

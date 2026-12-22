@@ -19,8 +19,10 @@
 //
 //   The memory regions follow the memory map of the system the core sits in:
 //   RAM at 0x8000_0000 (cacheable, executable), boot ROM at 0x0001_0000 and
-//   debug memory at 0x0000_0000 (executable), and the CLINT, PLIC and UART
-//   ranges, which are never accessed speculatively.
+//   debug memory at 0x0000_0000 (executable), and the CLINT, PLIC, UART and
+//   DMA ranges, which are never accessed speculatively. A fence flushes and
+//   invalidates the data cache, so that the core sees what another bus master,
+//   such as a DMA, wrote to the memory.
 //
 //   The knobs are preprocessor defines, set on the tool command line
 //   (-DXLEN=64). The packages of the core read CVA6ConfigXlen and
@@ -141,9 +143,9 @@ package top_esa_core_pkg;
         PMPEntryReadOnly:         64'd0,
         PMPNapotEn:               bit'(0),
 
-        NrNonIdempotentRules:     unsigned'(3),
-        NonIdempotentAddrBase:    1024'({64'h1000_0000, 64'h0C00_0000, 64'h0200_0000}),
-        NonIdempotentLength:      1024'({64'h0000_1000, 64'h0400_0000, 64'h000C_0000}),
+        NrNonIdempotentRules:     unsigned'(4),
+        NonIdempotentAddrBase:    1024'({64'h1000_1000, 64'h1000_0000, 64'h0C00_0000, 64'h0200_0000}),
+        NonIdempotentLength:      1024'({64'h0000_1000, 64'h0000_1000, 64'h0400_0000, 64'h000C_0000}),
         NrExecuteRegionRules:     unsigned'(3),
         ExecuteRegionAddrBase:    1024'({64'h8000_0000, 64'h0001_0000, 64'h0000_0000}),
         ExecuteRegionLength:      1024'({64'h0100_0000, 64'h0000_1000, 64'h0000_1000}),
@@ -163,9 +165,9 @@ package top_esa_core_pkg;
         DcacheSetAssoc:           unsigned'(4),
         DcacheLineWidth:          unsigned'(512),
         DcacheIdWidth:            int'(3),
-        DcacheFlushOnFence:       bit'(0),
+        DcacheFlushOnFence:       bit'(1),
         DcacheFlushOnFenceI:      bit'(0),
-        DcacheInvalidateOnFlush:  bit'(0),
+        DcacheInvalidateOnFlush:  bit'(1),
         DcacheEccEnable:          bit'(0),
         DcacheEccScrubberEnable:  bit'(0),
         WtDcacheWbufDepth:        int'(8),
