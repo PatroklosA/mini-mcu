@@ -32,6 +32,9 @@
 #   (trace_compare.py); a test whose trace differs counts as failed. The tests
 #   of NO_COMPARE are not compared: their result depends on something Spike
 #   models differently.
+#
+#   DEFINES="KEY=VAL ..." adds defines to the build of every simulator, for
+#   example DMA=1 to run the tests on the system with the DMA.
 # -----------------------------------------------------------------------------
 
 set -euo pipefail
@@ -44,6 +47,7 @@ SIM="${REPO_HOME}/projects/${PROJECT}/sim"
 GROUPS_ALL="ui um ua uc uzba uzbb uzbc uzbs mi uf ud"
 MAX_CYCLES=200000
 COMPARE="${COMPARE:-0}"
+EXTRA_DEFINES="${DEFINES:-}"
 NO_COMPARE="ua/lrsc mi/ma_addr mi/ma_fetch mi/mcsr"
 
 rvfi=""
@@ -102,7 +106,7 @@ for config in "${configs[@]}"; do
     settings "${config}"
     echo "Building ${config}..."
     make -C "${REPO_HOME}" sim-build PROJECT="${PROJECT}" TOP_LEVEL="${TOP_LEVEL}" OUT_DIR="isa_${config}" \
-        DEFINES="XLEN=${xlen} DUAL_ISSUE=${dual} FPU=${fpu} CVXIF=0 ${rvfi}" PARAMS="MAX_CYCLES=${MAX_CYCLES}" > /dev/null
+        DEFINES="XLEN=${xlen} DUAL_ISSUE=${dual} FPU=${fpu} CVXIF=0 ${rvfi} ${EXTRA_DEFINES}" PARAMS="MAX_CYCLES=${MAX_CYCLES}" > /dev/null
 done
 
 echo "Running the tests..."

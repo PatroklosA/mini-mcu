@@ -15,7 +15,7 @@ The first step of the pipeline: proving the RTL functionally correct before anyt
 **Outputs**
 
 - Simulation binary + logs (`compile.log`, `run.log`)
-- Program images, with `SW_DIR` (`sw/<name>.elf`, `.dump`, `.bin`)
+- Program images, with `SW_DIR` (`sw/<name>.elf`, `.dump`)
 - Switching activity `.vcd` (with `VCD=1`)
 
 ## Theory

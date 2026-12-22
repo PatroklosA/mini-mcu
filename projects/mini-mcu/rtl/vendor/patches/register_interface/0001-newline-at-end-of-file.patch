@@ -1,0 +1,11 @@
+diff --git a/assign.svh b/assign.svh
+index 30c44ac..267dfab 100644
+--- a/assign.svh
++++ b/assign.svh
+@@ -43,4 +43,4 @@
+   assign lhs.error = rhs.error;           \
+   assign lhs.ready = rhs.ready;
+ 
+-`endif
+\ No newline at end of file
++`endif
