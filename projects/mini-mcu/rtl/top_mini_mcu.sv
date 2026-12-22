@@ -7,9 +7,11 @@
 //   and its caches), an AXI4 crossbar, a memory subsystem (boot ROM and RAM), a
 //   peripheral subsystem (CLINT, PLIC and UART on an APB bus), a debug
 //   subsystem (the debug module behind JTAG) and, with the define DMA, a DMA
-//   subsystem. Only the pipeline, top_esa_core inside the CPU subsystem, is
-//   synthesized; the rest exists to run and debug bare-metal programs on it in
-//   simulation.
+//   subsystem. With the define MEM_MODEL, mem_latency_model sits between the
+//   CPU subsystem and the crossbar and delays the answers of the RAM by the
+//   latency of the memory hierarchy behind the L1 caches of the core. Only the
+//   pipeline, top_esa_core inside the CPU subsystem, is synthesized; the rest
+//   exists to run and debug bare-metal programs on it in simulation.
 //
 //   After reset the core starts in the boot ROM, at the entry boot_select_i
 //   chooses: 0 jumps to the program in the RAM, 1 waits for the debugger. The
@@ -70,6 +72,8 @@ module top_mini_mcu
     logic                            dma_irq;
     logic [        CVA6Cfg.VLEN-1:0] boot_addr;
 
+    axi_mst_req_t                    cpu_req;
+    axi_mst_resp_t                   cpu_resp;
     axi_mst_req_t  [NUM_MASTERS-1:0] mst_req;
     axi_mst_resp_t [NUM_MASTERS-1:0] mst_resp;
     axi_slv_req_t  [ NUM_SLAVES-1:0] slv_req;
@@ -100,9 +104,23 @@ module top_mini_mcu
         .ipi_i      (ipi),
         .time_irq_i (time_irq),
         .debug_req_i(debug_req),
-        .axi_req_o  (mst_req[MASTER_CPU]),
-        .axi_resp_i (mst_resp[MASTER_CPU])
+        .axi_req_o  (cpu_req),
+        .axi_resp_i (cpu_resp)
     );
+
+    if (MEM_MODEL_EN) begin : gen_mem_model
+        mem_latency_model mem_latency_model_i (
+            .clk_i     (clk_i),
+            .rst_ni    (sys_rst_n),
+            .cpu_req_i (cpu_req),
+            .cpu_resp_o(cpu_resp),
+            .bus_req_o (mst_req[MASTER_CPU]),
+            .bus_resp_i(mst_resp[MASTER_CPU])
+        );
+    end else begin : gen_no_mem_model
+        assign mst_req[MASTER_CPU] = cpu_req;
+        assign cpu_resp            = mst_resp[MASTER_CPU];
+    end
 
     bus_subsystem bus_subsystem_i (
         .clk_i     (clk_i),
