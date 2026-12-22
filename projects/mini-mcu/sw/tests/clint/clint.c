@@ -7,7 +7,10 @@
 //   enabled, since it is active after reset. Then the timer interrupt is taken
 //   once, at its time and not before, and the software interrupt is taken once.
 //   Each handler removes the reason of its interrupt and returns to the
-//   program. The exit code is the number of errors.
+//   program. The exit code is the number of errors. The timer interrupt may be
+//   late by LATE_TICKS, of 16 clock cycles each: the limit leaves room for the
+//   memory model, with which the code of the handler, run for the first time,
+//   comes from the main memory.
 // -----------------------------------------------------------------------------
 
 #include <stdio.h>
@@ -15,7 +18,7 @@
 #include "trap.h"
 
 #define TIMER_TICKS 50
-#define LATE_TICKS  10
+#define LATE_TICKS  40
 #define WAIT_TICKS  100
 
 static volatile int      timer_count;

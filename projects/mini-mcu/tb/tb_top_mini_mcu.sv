@@ -16,7 +16,11 @@
 //   per bit. The run ends when the program writes tohost, the last 16 bytes of
 //   the RAM: bit 0 is set and the bits above are the exit code, 0 for a pass.
 //   It ends with a fatal error on any other exit code, or when the program has
-//   not ended after MAX_CYCLES clock cycles. The real-time clock of the CLINT
+//   not ended after MAX_CYCLES clock cycles. With the memory model (MEM_MODEL),
+//   a run that passes first prints the mode of the model and how many accesses
+//   each level of the memory hierarchy answered: the instruction reads, the
+//   data reads and the data writes that the L1 caches sent to the RAM, and how
+//   many of them were the first to their line. The real-time clock of the CLINT
 //   ticks every 16 clock cycles. The JTAG port of the system is the port of the
 //   testbench: the C++ top (tb_top_mini_mcu.cpp) drives it, from a debugger or
 //   idle. Dumps activity.vcd, limited to the pipeline, when compiled with VCD.
@@ -77,6 +81,9 @@ module tb_top_mini_mcu
     logic        tohost_valid;
     logic [30:0] exit_code;
 
+    logic [2:0][2:0][63:0] mem_stat;
+    logic [2:0][63:0]      mem_first;
+
     string sw_build_dir;
     string sw;
     int    cycles;
@@ -100,11 +107,66 @@ module tb_top_mini_mcu
                           (dut.memory_subsystem_i.ram_addr[TOHOST_BANK] == TOHOST_ADDR);
     assign exit_code    = dut.memory_subsystem_i.ram_wdata[TOHOST_BANK][31:1];
 
+    if (MEM_MODEL_EN) begin : gen_mem_stats
+        assign mem_stat  = dut.gen_mem_model.mem_latency_model_i.stat_q;
+        assign mem_first = dut.gen_mem_model.mem_latency_model_i.first_q;
+    end else begin : gen_no_mem_stats
+        assign mem_stat  = '0;
+        assign mem_first = '0;
+    end
+
     initial clk_i = 1'b0;
     always #(CLK_HALF) clk_i = ~clk_i;
 
     initial rtc_i = 1'b0;
     always #(RTC_HALF) rtc_i = ~rtc_i;
+
+    function automatic string count(input logic [63:0] value, input int width);
+        string text = $sformatf("%0d", value);
+        while (text.len() < width) begin
+            text = {" ", text};
+        end
+        return text;
+    endfunction
+
+    function automatic void print_mem_stats();
+        string kinds [3] = '{"Instruction reads", "Data reads", "Data writes"};
+        bit    walked    = MEM_LATENCY_CUMULATIVE && MEM_MODE != MEM_MODE_SPM;
+        int    l3_wait   = walked ? L2_LATENCY + L3_LATENCY : L3_LATENCY;
+        int    dram_wait = walked ? L2_LATENCY + L3_LATENCY + DRAM_LATENCY : DRAM_LATENCY;
+        case (MEM_MODE)
+            MEM_MODE_FLAT: begin
+                $display("\nMemory model: flat (no latency)\n");
+                $display("%17s %7s", "", "RAM");
+            end
+            MEM_MODE_CACHE: begin
+                $display("\nMemory model: cache (L2 %0d, L3 %0d, DRAM %0d cycles)\n",
+                         L2_LATENCY, l3_wait, dram_wait);
+                $display("%17s %7s %7s %7s %11s", "", "L2", "L3", "DRAM", "First use");
+            end
+            MEM_MODE_WARM: begin
+                $display("\nMemory model: warm (L2 %0d, L3 %0d, DRAM %0d cycles, first use L2)\n",
+                         L2_LATENCY, l3_wait, dram_wait);
+                $display("%17s %7s %7s %7s %11s", "", "L2", "L3", "DRAM", "First use");
+            end
+            default: begin
+                $display("\nMemory model: spm (data in L2 %0d, instructions in L3 %0d cycles)\n",
+                         L2_LATENCY, L3_LATENCY);
+                $display("%17s %7s %7s", "", "L2", "L3");
+            end
+        endcase
+        for (int k = 0; k < 3; k++) begin
+            string l2    = count(mem_stat[k][0], 7);
+            string l3    = count(mem_stat[k][1], 7);
+            string dram  = count(mem_stat[k][2], 7);
+            string first = count(mem_first[k], 11);
+            case (MEM_MODE)
+                MEM_MODE_FLAT: $display("%-17s %s", kinds[k], dram);
+                MEM_MODE_SPM:  $display("%-17s %s %s", kinds[k], l2, l3);
+                default:       $display("%-17s %s %s %s %s", kinds[k], l2, l3, dram, first);
+            endcase
+        end
+    endfunction
 
     function automatic longint elf_field(input int file, input longint offset, input int size);
         longint value = 0;
@@ -220,6 +282,9 @@ module tb_top_mini_mcu
         if (exit_code != '0) begin
             $error("top_mini_mcu: program %s FAILED with exit code %0d", sw, exit_code);
             $fatal;
+        end
+        if (MEM_MODEL_EN) begin
+            print_mem_stats();
         end
         $display("\ntop_mini_mcu: program %s PASSED in %0d cycles!\n", sw, cycles);
         $finish;

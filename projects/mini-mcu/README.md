@@ -16,16 +16,17 @@ make sim PROJECT=mini-mcu TOP_LEVEL=top_mini_mcu OUT_DIR=sim_hello SW_DIR=tests/
 
 ## Design
 
-`top_mini_mcu` is made of five subsystems around an AXI4 crossbar, plus an optional one:
+`top_mini_mcu` is made of five subsystems around an AXI4 crossbar, plus two optional blocks:
 
-| Subsystem              | Content                                                                                                                      |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `cpu_subsystem`        | The core, `top_esa_core`, and its instruction and data caches                                                                |
-| `bus_subsystem`        | The AXI4 crossbar, with the core, the debug module and the DMA as masters                                                    |
-| `memory_subsystem`     | The boot ROM and the RAM: two single-port banks, each behind an adapter that resolves the atomic accesses of the A extension |
-| `peripheral_subsystem` | The timer and software interrupts (CLINT), the interrupt controller (PLIC) and the UART                                      |
-| `debug_subsystem`      | The RISC-V debug module behind JTAG                                                                                          |
-| `dma_subsystem`        | A DMA that copies memory on its own bus port; only with `DMA=1` (see [DMA](#dma))                                            |
+| Block                  | Content                                                                                                                                                                           |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cpu_subsystem`        | The core, `top_esa_core`, and its instruction and data caches                                                                                                                     |
+| `bus_subsystem`        | The AXI4 crossbar, with the core, the debug module and the DMA as masters                                                                                                         |
+| `memory_subsystem`     | The boot ROM and the RAM: two single-port banks, each behind an adapter that resolves the atomic accesses of the A extension                                                      |
+| `peripheral_subsystem` | The timer and software interrupts (CLINT), the interrupt controller (PLIC) and the UART                                                                                           |
+| `debug_subsystem`      | The RISC-V debug module behind JTAG                                                                                                                                               |
+| `dma_subsystem`        | A DMA that copies memory on its own bus port; only with `DMA=1` (see [DMA](#dma))                                                                                                 |
+| `mem_latency_model`    | A latency model of the memory hierarchy behind the L1 caches of the core, between the CPU subsystem and the crossbar; only with `MEM_MODEL=1` (see [Memory model](#memory-model)) |
 
 The core is the block under exploration and the only one meant for synthesis; today it is the pipeline of the OpenHW CVA6, kept in its own repository. The rest exists to run and debug programs on it. Every component that is not ours is vendored, unmodified or with a few small patches kept next to it, the hardware under [rtl/vendor/](rtl/vendor/) and the software under [sw/vendor/](sw/vendor/), one folder and one manifest per repository; `make vendor PROJECT=mini-mcu` fetches them again with [scripts/vendor.py](scripts/vendor.py).
 
@@ -52,14 +53,16 @@ After reset the core starts in the boot ROM, which either jumps to the program i
 
 The core and the system are configured with preprocessor defines, passed as `DEFINES="KEY=VAL ..."` to `make sim` and `make syn`:
 
-| Define        | Default | Meaning                                            |
-| ------------- | ------- | -------------------------------------------------- |
-| `XLEN`        | `32`    | Width of the core: `32` or `64`                    |
-| `DUAL_ISSUE`  | `0`     | `1` issues up to two instructions per cycle        |
-| `FPU`         | `0`     | `1` adds the FPU: F at 32 bits, F and D at 64 bits |
-| `CVXIF`       | `0`     | `1` enables the coprocessor interface              |
-| `RVFI_ENABLE` | unset   | `1` writes the instruction trace; simulation only  |
-| `DMA`         | `0`     | `1` adds the DMA to the system                     |
+| Define        | Default | Meaning                                                          |
+| ------------- | ------- | ---------------------------------------------------------------- |
+| `XLEN`        | `32`    | Width of the core: `32` or `64`                                  |
+| `DUAL_ISSUE`  | `0`     | `1` issues up to two instructions per cycle                      |
+| `FPU`         | `0`     | `1` adds the FPU: F at 32 bits, F and D at 64 bits               |
+| `CVXIF`       | `0`     | `1` enables the coprocessor interface                            |
+| `RVFI_ENABLE` | unset   | `1` writes the instruction trace; simulation only                |
+| `DMA`         | `0`     | `1` adds the DMA to the system                                   |
+| `MEM_MODEL`   | `0`     | `1` adds the memory model to the system                          |
+| `MEM_MODE`    | `0`     | Mode of the memory model: `0` flat, `1` cache, `2` warm, `3` spm |
 
 The program must be compiled for the same instruction set, with `MARCH` and `MABI`:
 
@@ -164,6 +167,51 @@ What to know:
 - **The interrupt is ours.** iDMA has none: the few lines that raise it are in [rtl/dma_subsystem.sv](rtl/dma_subsystem.sv).
 
 Two things in the rest of the system exist for a master like this one, which reads and writes the same memory at the same time: each bank serves a read burst and a write burst together, one word of each in turn on its single port, and the crossbar lets a master keep several accesses open. With one burst at a time, or one access at a time, a copy stops halfway, each side waiting for the other.
+
+## Memory model
+
+The memory model is optional: `DEFINES="MEM_MODEL=1"` adds it, and without it the system is the one described so far. It is [rtl/mem_latency_model.sv](rtl/mem_latency_model.sv), on the bus between the CPU subsystem and the crossbar. It models the memory hierarchy behind the L1 caches of the core, an L2, an L3 and a DRAM, as latency only: the data always comes from the RAM, and the model decides after how many clock cycles the answer goes back to the core.
+
+```bash
+make sim PROJECT=mini-mcu TOP_LEVEL=top_mini_mcu OUT_DIR=sim_cache SW_DIR=tests/hello_world DEFINES="MEM_MODEL=1 MEM_MODE=1"
+```
+
+`MEM_MODE` selects what L2 and L3 are. Like every define it is fixed when the simulator is built, so each mode is a build of its own:
+
+| `MEM_MODE`    | Mode  | L2 and L3                                                                                                           |
+| ------------- | ----- | ------------------------------------------------------------------------------------------------------------------- |
+| `0` (default) | flat  | None: the bus is passed through unchanged and the accesses are only counted                                         |
+| `1`           | cache | Caches shared by instructions and data: an access waits for the levels searched, up to the first that has its line  |
+| `2`           | warm  | As cache, but the first access to a line takes the latency of L2: without the cost of the empty caches at the start |
+| `3`           | spm   | Scratchpads that always have what is asked: a data access takes the latency of L2, an instruction fetch that of L3  |
+
+The sizes and the latencies are constants of [rtl/top_mini_mcu_pkg.sv](rtl/top_mini_mcu_pkg.sv):
+
+| Level | Size            | Latency of the level | Wait of an access answered there, cache and warm |
+| ----- | --------------- | -------------------- | ------------------------------------------------ |
+| L2    | 512 KiB, 8 ways | 10 cycles            | 10 cycles                                        |
+| L3    | 1 MiB, 16 ways  | 35 cycles            | 45 cycles                                        |
+| DRAM  | the RAM         | 100 cycles           | 145 cycles                                       |
+
+Caches are searched in order, so an access answered by L3 has waited for L2 too, and one answered by the DRAM for both; `MEM_LATENCY_CUMULATIVE` in the package turns this off. A line is 64 bytes, as in the L1 caches.
+
+A run that passes ends with the mode and with how many accesses each level answered:
+
+```text
+Memory model: cache (L2 10, L3 45, DRAM 145 cycles)
+
+                       L2      L3    DRAM   First use
+Instruction reads       0       0      50          50
+Data reads             12       0       2           2
+Data writes           320       0      13          13
+```
+
+What to know:
+
+- **Only the accesses of the core to the RAM wait.** Those to the boot ROM, the debug memory and the peripherals keep their timing. The DMA and the debug module have their own bus ports: they are neither delayed nor counted.
+- **Stores wait too.** The L1 data cache writes every store through to the bus, so stores are most of the accesses: about 330 writes against 14 data reads in hello world.
+- **Run time.** Hello world on the 32-bit core takes 7,425 cycles without the model or with flat, 7,834 with warm, 9,067 with spm and 14,684 with cache.
+- **Timing checks in programs.** A program that checks how late something happens must leave room for the model: the CLINT test accepts a timer interrupt up to 40 ticks late for this reason.
 
 ## ISA tests
 
